@@ -4,6 +4,7 @@ node_modules
 Dokerfile
 logoviamore.png
 logosamira.png
-docs/
+docs/*
+!docs/acceso-sin-internet.md
 logs/
 fotos_tiendanube_publicaciones/*
