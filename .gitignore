@@ -7,4 +7,5 @@ logosamira.png
 docs/*
 !docs/acceso-sin-internet.md
 logs/
+tmp/
 fotos_tiendanube_publicaciones/*
