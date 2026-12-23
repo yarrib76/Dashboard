@@ -1727,8 +1727,10 @@ async function processEcommerceSyncRows(conn, rows, tnubeConnection, options, on
           price: precioVenta ?? 0,
           stock: variantStock,
         };
-        if (debeOcultarAutomaticamente || debePublicarPorUltimasOrdenes) {
-          variantPayload.visible = debeOcultarAutomaticamente ? variantVisible : hasStock;
+        if (debeOcultarAutomaticamente) {
+          variantPayload.visible = variantVisible;
+        } else if (debePublicarPorUltimasOrdenes && hasStock) {
+          variantPayload.visible = true;
         }
         await tnubeRequest(
           tnubeConnection.storeId,
@@ -1742,7 +1744,9 @@ async function processEcommerceSyncRows(conn, rows, tnubeConnection, options, on
           conn,
           row.e_id,
           variantStock,
-          debeOcultarAutomaticamente || debePublicarPorUltimasOrdenes ? variantPayload.visible : row.visible_variante
+          debeOcultarAutomaticamente || (debePublicarPorUltimasOrdenes && hasStock)
+            ? variantPayload.visible
+            : row.visible_variante
         );
         await updateStatus(row.e_id, 'OK');
         countOk += 1;
