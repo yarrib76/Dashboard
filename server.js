@@ -2304,8 +2304,6 @@ const pool = mysql.createPool({
 
 let userRoleColumn = null;
 let userRoleChecked = false;
-let cachedFichajeUserColumns = { codigo: null, foto: null };
-let fichajeUserColumnsChecked = false;
 const FICHAJE_IDEMPOTENCY_WINDOW_MS = 60 * 1000;
 
 async function getTableColumnSet(dbClient, tableName, columnNames) {
@@ -2569,29 +2567,6 @@ function parseMaybeJson(value) {
   }
 }
 
-async function getFichajeUserColumns() {
-  if (fichajeUserColumnsChecked) return cachedFichajeUserColumns;
-  fichajeUserColumnsChecked = true;
-  try {
-    const [rows] = await pool.query(
-      `SELECT COLUMN_NAME
-       FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE()
-         AND TABLE_NAME = 'users'
-         AND COLUMN_NAME IN ('codigo', 'foto')
-       ORDER BY FIELD(COLUMN_NAME, 'codigo', 'foto')`
-    );
-    const names = new Set((rows || []).map((row) => String(row.COLUMN_NAME || '').trim()));
-    cachedFichajeUserColumns = {
-      codigo: names.has('codigo') ? 'codigo' : null,
-      foto: names.has('foto') ? 'foto' : null,
-    };
-  } catch (_err) {
-    cachedFichajeUserColumns = { codigo: null, foto: null };
-  }
-  return cachedFichajeUserColumns;
-}
-
 function buildDayBounds(baseDate = new Date()) {
   const start = new Date(
     baseDate.getFullYear(),
@@ -2780,18 +2755,10 @@ async function findEmployeeByCode(codigo, conn = pool) {
   const normalizedCode = String(codigo || '').trim();
   if (!normalizedCode) return null;
 
-  const columns = await getFichajeUserColumns();
-  if (!columns.codigo) {
-    const error = new Error('La columna users.codigo no está disponible');
-    error.code = 'FICHAJE_CODIGO_COLUMN_MISSING';
-    throw error;
-  }
-
-  const fotoSelect = columns.foto ? `, ${columns.foto} AS foto` : ', NULL AS foto';
   const [rows] = await conn.query(
-    `SELECT id, name${fotoSelect}
+    `SELECT id, name, foto
      FROM users
-     WHERE ${columns.codigo} = ?
+     WHERE codigo = ?
      LIMIT 1`,
     [normalizedCode]
   );
@@ -6028,13 +5995,9 @@ app.get('/api/fichaje/empleado', async (req, res) => {
       },
     });
   } catch (error) {
-    const status = error?.code === 'FICHAJE_CODIGO_COLUMN_MISSING' ? 500 : 500;
-    return res.status(status).json({
+    return res.status(500).json({
       ok: false,
-      message:
-        error?.code === 'FICHAJE_CODIGO_COLUMN_MISSING'
-          ? 'La configuración de fichaje no está disponible en esta base.'
-          : 'No se pudo consultar el empleado',
+      message: 'No se pudo consultar el empleado',
       empleado: null,
       error: error.message,
     });
@@ -6185,16 +6148,6 @@ async function processFichajeAction(action, codigo) {
       } catch (_rollbackError) {
         /* ignore */
       }
-    }
-    if (error?.code === 'FICHAJE_CODIGO_COLUMN_MISSING') {
-      return {
-        httpStatus: 500,
-        payload: buildFichajeApiResponse({
-          ok: false,
-          status: 'config_error',
-          message: 'La configuración de fichaje no está disponible en esta base.',
-        }),
-      };
     }
     throw error;
   } finally {
