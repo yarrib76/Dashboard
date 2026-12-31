@@ -91,7 +91,6 @@ const TNUBE_STORE_ID = String(process.env.TNUBE_STORE_ID || '').trim();
 const TNUBE_TOKEN = String(process.env.TNUBE_TOKEN || '').trim();
 const TNUBE_APPNAME = String(process.env.TNUBE_APPNAME || '').trim();
 const TNUBE_STORE_NAME = String(process.env.TNUBE_STORE_NAME || process.env.LOCAL || '').trim();
-const TNUBE_IMPORT_START_YEAR = Math.max(2000, Number(process.env.TNUBE_IMPORT_START_YEAR || 2019) || 2019);
 const TNUBE_PRODUCTS_PER_PAGE = Math.min(200, Math.max(1, Number(process.env.TNUBE_PRODUCTS_PER_PAGE || 200) || 200));
 const TNUBE_REQUEST_RETRIES = Math.max(0, Number(process.env.TNUBE_REQUEST_RETRIES || 2) || 0);
 const TNUBE_INSERT_CHUNK_SIZE = Math.max(50, Number(process.env.TNUBE_INSERT_CHUNK_SIZE || 500) || 500);
@@ -896,12 +895,10 @@ function verificoStock(cantidad, artiCant) {
   return Number(cantidad) >= Number(artiCant) ? 1000 : 0;
 }
 
-async function fetchTnubeProductCount(connection, tipoBajada, year) {
+async function fetchTnubeProductCount(connection, tipoBajada) {
   const params = {
     page: 1,
     per_page: 1,
-    created_at_min: `${year}-01-01`,
-    created_at_max: `${year}-12-31`,
   };
   if (tipoBajada === 'visible') params.published = 'true';
   const response = await tnubeJsonRequest(
@@ -914,12 +911,10 @@ async function fetchTnubeProductCount(connection, tipoBajada, year) {
   return Number(response.headers.get('x-total-count')) || 0;
 }
 
-async function fetchTnubeProductsPage(connection, tipoBajada, year, page) {
+async function fetchTnubeProductsPage(connection, tipoBajada, page) {
   const params = {
     page,
     per_page: TNUBE_PRODUCTS_PER_PAGE,
-    created_at_min: `${year}-01-01`,
-    created_at_max: `${year}-12-31`,
   };
   if (tipoBajada === 'visible') params.published = 'true';
   const response = await tnubeJsonRequest(
@@ -1119,40 +1114,29 @@ function serializeEcommerceImportJob(job) {
 }
 
 async function fetchTnubeImportRows(connection, tipoBajada, onProgress) {
-  const now = new Date();
-  const endYear = now.getFullYear();
   const rows = [];
-  const years = [];
   const categoryLookup = await fetchTnubeCategoryLookup(connection);
-  onProgress?.({ phase: 'Calculando paginas', percent: 2 });
-  for (let year = TNUBE_IMPORT_START_YEAR; year <= endYear; year += 1) {
-    const total = await fetchTnubeProductCount(connection, tipoBajada, year);
-    const pages = Math.ceil(total / TNUBE_PRODUCTS_PER_PAGE);
-    years.push({ year, products: total, pages });
-    const products = years.reduce((acc, item) => acc + item.products, 0);
-    const totalPages = years.reduce((acc, item) => acc + item.pages, 0);
-    onProgress?.({ phase: `Calculando paginas ${year}`, productos: products, totalPages, percent: 5 });
-  }
-
-  const totalPages = years.reduce((acc, item) => acc + item.pages, 0);
+  onProgress?.({ phase: 'Contando productos', percent: 2 });
+  const productos = await fetchTnubeProductCount(connection, tipoBajada);
+  const totalPages = Math.ceil(productos / TNUBE_PRODUCTS_PER_PAGE);
+  onProgress?.({ phase: 'Paginas calculadas', productos, totalPages, percent: 5 });
   let processedPages = 0;
   onProgress?.({ phase: 'Descargando productos', totalPages, processedPages, percent: totalPages ? 5 : 80 });
-  for (const item of years) {
-    for (let page = 1; page <= item.pages; page += 1) {
-      const products = await fetchTnubeProductsPage(connection, tipoBajada, item.year, page);
-      rows.push(...buildTnubeStatusRows(products, categoryLookup));
-      processedPages += 1;
-      const downloadPercent = totalPages ? 5 + (processedPages / totalPages) * 80 : 80;
-      onProgress?.({
-        phase: `Descargando ${item.year} pagina ${page}/${item.pages}`,
-        processedPages,
-        totalPages,
-        variantes: rows.length,
-        percent: downloadPercent,
-      });
-    }
+  for (let page = 1; page <= totalPages; page += 1) {
+    const pageProducts = await fetchTnubeProductsPage(connection, tipoBajada, page);
+    rows.push(...buildTnubeStatusRows(pageProducts, categoryLookup));
+    processedPages += 1;
+    const downloadPercent = totalPages ? 5 + (processedPages / totalPages) * 80 : 80;
+    onProgress?.({
+      phase: `Descargando pagina ${page}/${totalPages}`,
+      processedPages,
+      totalPages,
+      productos,
+      variantes: rows.length,
+      percent: downloadPercent,
+    });
   }
-  return { rows, years };
+  return { rows, productos };
 }
 
 async function insertTnubeStatusRows(conn, idProvecomerce, rows, onProgress) {
@@ -1225,7 +1209,7 @@ async function runEcommerceImportJob(job) {
 
     updateEcommerceImportJob(job, {
       phase: 'Creando corrida',
-      productos: importResult.years.reduce((acc, item) => acc + item.products, 0),
+      productos: importResult.productos,
       variantes: importResult.rows.length,
       percent: 85,
     });
